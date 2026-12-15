@@ -63,7 +63,7 @@ export async function GET() {
       ts: Date.now(),
       checks: { database, bucket, ffmpeg, scratch },
       config: {
-        hasPassword: !!process.env.APP_PASSWORD,
+        passwordGate: !!process.env.APP_PASSWORD,
         hasSessionSecret: (process.env.SESSION_SECRET ?? "").length >= 32,
         hasFal: !!process.env.FAL_KEY,
         mockProviders: process.env.USE_MOCK_PROVIDERS === "1" || !process.env.FAL_KEY,

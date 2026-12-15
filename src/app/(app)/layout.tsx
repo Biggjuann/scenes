@@ -42,9 +42,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               </Link>
             ))}
           </nav>
-          <div className="ml-auto">
-            <LogoutButton />
-          </div>
+          <div className="ml-auto">{process.env.APP_PASSWORD ? <LogoutButton /> : null}</div>
         </div>
         {await renderBanner()}
       </header>

@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   if (res) return res;
 
   const expected = process.env.APP_PASSWORD;
-  if (!expected) return jsonError(500, "APP_PASSWORD is not set on the server");
+  if (!expected) return jsonError(400, "no password is set, so there is nothing to log in to");
 
   if (!safeEqual(data.password, expected)) {
     // Slow down guessing; there is only one account.

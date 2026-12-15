@@ -1,10 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 
-// Every page and API route needs the session cookie, except login and health.
+// The password gate is optional. With APP_PASSWORD unset, every route is open.
+// With it set, every page and API route needs the session cookie, except
+// login and health.
 const PUBLIC = new Set(["/login", "/api/login", "/api/health"]);
 
 export async function middleware(req: NextRequest) {
+  if (!process.env.APP_PASSWORD) return NextResponse.next();
+
   const { pathname, search } = req.nextUrl;
   if (PUBLIC.has(pathname)) return NextResponse.next();
 
