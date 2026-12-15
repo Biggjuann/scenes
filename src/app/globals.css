@@ -1,0 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body { background: #0c0b0a; color: #ece8e2; }
+::selection { background: #f59e0b33; }
+input, select, textarea { font-size: 16px; } /* stops iOS zooming on focus */

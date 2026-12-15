@@ -1,0 +1,65 @@
+# Scenes
+
+A single-user web app that turns a scene idea into a long, seamlessly looping
+ambient video with music. The build spec lives with the owner. Phase reports
+are in `docs/`.
+
+**Status:** Phase 1 (skeleton): password gate, Postgres, bucket, health check and job runner.
+
+## Run locally
+
+Needs Node 22, ffmpeg and a Postgres database.
+
+```bash
+cp .env.example .env.local   # set APP_PASSWORD, SESSION_SECRET, DATABASE_URL
+npm install
+npm run dev
+```
+
+If `S3_BUCKET` is unset, files are stored under `./data/assets`. With
+`USE_MOCK_PROVIDERS=1`, or with no `FAL_KEY`, no fal calls are made.
+
+```bash
+npm test                     # unit tests
+S3_TEST_ENDPOINT=http://localhost:9000 S3_TEST_BUCKET=test npm test   # also run the bucket tests against MinIO/moto/R2
+```
+
+## Deploy on Railway
+
+1. Create a Railway project that deploys from this repository. `railway.json`
+   sets the Dockerfile build, the `/api/health` check, restart on failure and one replica.
+2. Add a Postgres service. On the web service, set
+   `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
+3. Bucket: this app uses the **Cloudflare R2** bucket the UGC app already has.
+   Set `S3_BUCKET`, `S3_ENDPOINT` (`https://<account>.r2.cloudflarestorage.com`),
+   `S3_REGION=auto`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Every key
+   this app writes starts with `S3_KEY_PREFIX` (default `scenes/`), so it never
+   touches the UGC app's objects. Give the R2 token read, write and delete access.
+4. Set `APP_PASSWORD`, `SESSION_SECRET` (`openssl rand -hex 32`), `FAL_KEY`
+   and the remaining variables from `.env.example`.
+5. Generate a public domain. Leave the service at one replica.
+
+### Phase 1 check
+
+- Opening the domain redirects to `/login`, and every API route except
+  `/api/health` returns 401 without the session cookie.
+- `GET /api/health` returns `"ok": true`, with these checks:
+  - `database`
+  - `bucket` (a write, read-back and delete of a small object)
+  - `ffmpeg` (version)
+  - `scratch` (free space in `SCRATCH_DIR`)
+
+  It always returns HTTP 200, so a bad bucket setting doesn't block the deploy
+  that shows you the problem. Read `ok` for the result.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/middleware.ts` | Password gate: every route except `/login`, `/api/login` and `/api/health` |
+| `src/lib/session.ts` | HMAC-signed session cookie (Web Crypto, so it runs in Edge middleware) |
+| `src/lib/db/` | Drizzle schema and SQL that creates the eleven tables on first use |
+| `src/lib/storage.ts` | Bucket access: streaming multipart upload (64 MB parts), presigned URLs, ranged reads, local-disk fallback |
+| `src/lib/jobs/` | Job queue in Postgres. The runner allows three generation jobs and one render at a time, and re-queues interrupted jobs on boot (up to 3 attempts) |
+| `src/instrumentation.ts` | Starts the runner and wipes `SCRATCH_DIR` on boot |
+| `src/lib/ffmpeg.ts` | Runs the system `ffmpeg` and `ffprobe` directly |
