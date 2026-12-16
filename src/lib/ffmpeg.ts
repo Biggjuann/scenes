@@ -9,13 +9,22 @@ export type RunResult = { code: number; stdout: string; stderr: string };
 export function run(
   bin: "ffmpeg" | "ffprobe",
   args: string[],
-  opts: { cwd?: string; signal?: AbortSignal; onStderr?: (chunk: string) => void } = {},
+  opts: {
+    cwd?: string;
+    signal?: AbortSignal;
+    onStderr?: (chunk: string) => void;
+    onStdout?: (chunk: string) => void;
+  } = {},
 ): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const p = spawn(bin, args, { cwd: opts.cwd, signal: opts.signal, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    p.stdout.on("data", (d) => (stdout += d));
+    p.stdout.on("data", (d) => {
+      const s = String(d);
+      if (opts.onStdout) opts.onStdout(s);
+      else stdout += s;
+    });
     p.stderr.on("data", (d) => {
       const s = String(d);
       // Keep the tail only; ffmpeg can be chatty over a 10-hour render.

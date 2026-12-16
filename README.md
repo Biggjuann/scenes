@@ -4,7 +4,9 @@ A single-user web app that turns a scene idea into a long, seamlessly looping
 ambient video with music. The build spec lives with the owner. Phase reports
 are in `docs/`.
 
-**Status:** Phase 1 (skeleton): Postgres, bucket, health check, job runner and an optional password gate.
+**Status:** Phase 2 (loop and render core, no AI). You can upload an MP4, build the loop master,
+review the seam score and previews, render 30 minutes to 12 hours with a silent audio track, and
+download the result.
 
 **No login by default.** With `APP_PASSWORD` unset, anyone who has the URL can
 use the app, including starting paid fal generations and deleting renders.
@@ -68,3 +70,11 @@ S3_TEST_ENDPOINT=http://localhost:9000 S3_TEST_BUCKET=test npm test   # also run
 | `src/lib/jobs/` | Job queue in Postgres. The runner allows three generation jobs and one render at a time, and re-queues interrupted jobs on boot (up to 3 attempts) |
 | `src/instrumentation.ts` | Starts the runner and wipes `SCRATCH_DIR` on boot |
 | `src/lib/ffmpeg.ts` | Runs the system `ffmpeg` and `ffprobe` directly |
+| `src/lib/media/` | The spec's ffmpeg commands as pure argument builders: loop master, multi-clip join, seam preview and score, loudnorm, playlist, final render, tracklist, size estimate |
+| `src/lib/jobs/loopJob.ts`, `renderJob.ts` | Background loop builds and renders |
+| `src/app/api/upload/` | Raw-body uploads, streamed to scratch, probed, then sent to the bucket. Outside middleware so a 500 MB body is never buffered |
+
+### Tests
+
+`npm test` runs every ffmpeg command in the spec on generated clips and checks exact frame counts. Add `FULL=1` to
+also render the Phase 2 check: an 8-second clip becomes a 1-hour MP4 with exactly 108,000 frames.

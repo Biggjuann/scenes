@@ -2,7 +2,7 @@ import "server-only";
 import { getPool, ready } from "@/lib/db";
 import type { Job, JobKind } from "@/lib/db/schema";
 import { wipeScratch } from "@/lib/scratch";
-import { handlers } from "./handlers";
+import { loadHandlers, type JobHandler } from "./handlers";
 
 // One loop inside the web service. It claims queued jobs from Postgres and
 // runs at most three generation jobs and one render at a time. Railway runs
@@ -16,8 +16,14 @@ const LANES: { name: string; kinds: JobKind[]; limit: number }[] = [
   { name: "generation", kinds: ["still", "clip", "loop", "ingest"], limit: 3 },
 ];
 
+let handlers: Partial<Record<JobKind, JobHandler>> = {};
+
+// Next can load this module more than once (instrumentation and each route
+// bundle get their own copy). All state, including the scheduler, lives on
+// globalThis so every copy drives the one loop started at boot.
 type RunnerState = {
   started: boolean;
+  wake?: () => void;
   running: Map<string, AbortController>;
   laneCounts: Map<string, number>;
   timer?: ReturnType<typeof setTimeout>;
@@ -161,14 +167,23 @@ function schedule(ms: number) {
   }, ms);
 }
 
+/** Abort a running job (its handler sees signal.aborted). Returns false if it isn't running here. */
+export function cancelRunningJob(id: string) {
+  const ac = state.running.get(id);
+  if (!ac) return false;
+  ac.abort();
+  return true;
+}
+
 /** Nudge the runner right after queueing work, instead of waiting for the next poll. */
 export function wakeRunner() {
-  if (state.started) schedule(0);
+  state.wake?.();
 }
 
 export async function startRunner() {
   if (state.started) return;
   state.started = true;
+  handlers = await loadHandlers();
   await wipeScratch();
   // Postgres may not be reachable yet on a cold start; keep trying.
   for (let i = 0; ; i++) {
@@ -184,5 +199,6 @@ export async function startRunner() {
     }
   }
   console.log("job runner: started");
+  state.wake = () => schedule(0);
   schedule(0);
 }

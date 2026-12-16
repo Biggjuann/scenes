@@ -26,6 +26,7 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  // Skip Next's own static files; everything else goes through the gate.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Skip Next's own static files, and /api/upload/*: middleware would copy
+  // the whole upload into memory. Those routes call requireSession() instead.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/upload/).*)"],
 };

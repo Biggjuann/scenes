@@ -165,6 +165,9 @@ const DDL = `
     ambience_vol REAL NOT NULL,
     CHECK (id = 1)
   );
+  -- Columns added after Phase 1 was deployed. Keep these idempotent.
+  ALTER TABLE loops ADD COLUMN IF NOT EXISTS job_id TEXT;
+
   CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
   CREATE INDEX IF NOT EXISTS idx_clips_scene ON clips(scene_id, position);
   CREATE INDEX IF NOT EXISTS idx_loops_scene ON loops(scene_id);

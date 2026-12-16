@@ -80,22 +80,36 @@ function fsPath(key: string) {
 }
 
 /** Stream a local file into storage. Multipart, 64 MB parts, constant memory. */
-export async function putFile(path: string, key: string, contentType = contentTypeFor(key)) {
+export async function putFile(
+  path: string,
+  key: string,
+  opts: { contentType?: string; onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+) {
+  const total = (await stat(path)).size;
   if (storageMode === "s3") {
     const upload = new Upload({
       client: s3(),
-      params: { Bucket: BUCKET, Key: key, Body: createReadStream(path), ContentType: contentType },
+      params: { Bucket: BUCKET, Key: key, Body: createReadStream(path), ContentType: opts.contentType ?? contentTypeFor(key) },
       partSize: PART_SIZE,
       queueSize: 2,
       leavePartsOnError: false,
     });
-    await upload.done();
+    if (opts.onProgress) {
+      upload.on("httpUploadProgress", (p) => total && opts.onProgress!(Math.min(1, (p.loaded ?? 0) / total)));
+    }
+    const abort = () => void upload.abort();
+    opts.signal?.addEventListener("abort", abort, { once: true });
+    try {
+      await upload.done();
+    } finally {
+      opts.signal?.removeEventListener("abort", abort);
+    }
   } else {
     const dest = fsPath(key);
     await mkdir(dirname(dest), { recursive: true });
-    await pipeline(createReadStream(path), createWriteStream(dest));
+    await pipeline(createReadStream(path), createWriteStream(dest), { signal: opts.signal });
   }
-  return { key, bytes: (await stat(path)).size };
+  return { key, bytes: total };
 }
 
 /** Stream any readable (e.g. an HTTP upload) into storage without buffering it. */

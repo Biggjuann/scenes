@@ -86,6 +86,7 @@ export const loops = pgTable("loops", {
   bitrate: integer("bitrate"),
   seamScore: real("seam_score"),
   accepted: boolean("accepted").notNull().default(false),
+  jobId: text("job_id"),
   createdAt: now(),
 });
 
