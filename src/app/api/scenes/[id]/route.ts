@@ -1,6 +1,7 @@
 import { asc, desc, eq, inArray } from "drizzle-orm";
 import { db, schema, ready } from "@/lib/db";
-import { jsonError } from "@/lib/http";
+import { z } from "zod";
+import { jsonError, parseBody } from "@/lib/http";
 import { getAssets, previewUrl } from "@/lib/records";
 
 export const runtime = "nodejs";
@@ -45,4 +46,28 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       };
     }),
   });
+}
+
+const Patch = z.object({
+  music: z
+    .object({
+      mode: z.enum(["theme", "tracks", "none"]),
+      themeId: z.string().nullable().optional(),
+      trackIds: z.array(z.string()).max(500).optional(),
+      ambienceTrackId: z.string().nullable().optional(),
+      musicVol: z.number().min(0).max(2).optional(),
+      ambienceVol: z.number().min(0).max(2).optional(),
+    })
+    .optional(),
+});
+
+/** Saves a step's choices as they change (Phase 3: the Music step). */
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { data, res } = await parseBody(req, Patch);
+  if (res) return res;
+  await ready();
+  const r = await db.update(schema.scenes).set(data).where(eq(schema.scenes.id, id)).returning({ id: schema.scenes.id });
+  if (r.length === 0) return jsonError(404, "scene not found");
+  return Response.json({ ok: true });
 }

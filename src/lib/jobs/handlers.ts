@@ -13,6 +13,10 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 // A job kind with no handler stays queued until one exists. Loaded lazily so
 // this file stays import-cycle free.
 export async function loadHandlers(): Promise<Partial<Record<JobKind, JobHandler>>> {
-  const [{ loopJob }, { renderJob }] = await Promise.all([import("./loopJob"), import("./renderJob")]);
-  return { loop: loopJob, render: renderJob };
+  const [{ loopJob }, { renderJob }, { ingestJob }] = await Promise.all([
+    import("./loopJob"),
+    import("./renderJob"),
+    import("./ingestJob"),
+  ]);
+  return { loop: loopJob, render: renderJob, ingest: ingestJob };
 }

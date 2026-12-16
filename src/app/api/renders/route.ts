@@ -6,7 +6,8 @@ import { createJob } from "@/lib/jobs";
 import { wakeRunner } from "@/lib/jobs/runner";
 import { checkDiskFor } from "@/lib/jobs/renderJob";
 import { getAsset, getAssets, getSettings, newId, previewUrl, storageUsedBytes } from "@/lib/records";
-import { estimateRenderBytes, MIN_LENGTH_S, MAX_LENGTH_S } from "@/lib/media/render";
+import { estimateRenderBytes, buildPlaylist, MIN_LENGTH_S, MAX_LENGTH_S } from "@/lib/media/render";
+import { listTracks } from "@/lib/tracks";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,9 @@ const Body = z.object({
   lengthS: z.number().int().min(MIN_LENGTH_S).max(MAX_LENGTH_S),
   /** Only return the size estimate and the disk check; queue nothing. */
   estimateOnly: z.boolean().optional(),
-  // Phase 3 fills these in. Until then renders are silent.
+  /** Shuffle every ready music track in this theme... */
+  themeId: z.string().optional(),
+  /** ...or only these tracks (one track plays on repeat). Takes precedence over themeId. */
   trackIds: z.array(z.string()).max(500).optional(),
   ambienceTrackId: z.string().nullable().optional(),
   musicVol: z.number().min(0).max(2).optional(),
@@ -40,13 +43,32 @@ export async function POST(req: Request) {
   }
   if (!disk.ok) return jsonError(422, disk.message, { estimatedBytes });
 
+  // Music pool, then the played order: shuffled, repeated to cover the length,
+  // no back-to-back repeats. Stored in played order so a restart replays the same mix.
+  let pool: Awaited<ReturnType<typeof listTracks>> = [];
+  if (data.trackIds?.length) {
+    pool = await listTracks({ ids: data.trackIds, kind: "music", readyOnly: true });
+    if (pool.length !== new Set(data.trackIds).size) return jsonError(400, "some chosen tracks are missing or not ready");
+  } else if (data.themeId) {
+    pool = await listTracks({ themeId: data.themeId, kind: "music", readyOnly: true });
+    if (pool.length === 0) return jsonError(400, "that theme has no ready music tracks");
+  }
+  const order = buildPlaylist(
+    pool.map((t) => ({ id: t.id, durationS: t.durationS ?? 0 })),
+    data.lengthS,
+  ).map((t) => t.id);
+  if (data.ambienceTrackId) {
+    const [amb] = await listTracks({ ids: [data.ambienceTrackId], kind: "ambience", readyOnly: true });
+    if (!amb) return jsonError(400, "that ambience track is missing or not ready");
+  }
+
   const settings = await getSettings();
   const renderId = newId();
   await db.insert(schema.renders).values({
     id: renderId,
     loopId: loop.id,
     lengthS: data.lengthS,
-    trackIds: data.trackIds ?? [],
+    trackIds: order,
     ambienceTrackId: data.ambienceTrackId ?? null,
     musicVol: data.musicVol ?? settings.musicVol,
     ambienceVol: data.ambienceVol ?? settings.ambienceVol,

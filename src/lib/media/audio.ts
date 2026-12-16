@@ -14,9 +14,11 @@ export type LoudnormMeasure = {
   target_offset: string;
 };
 
-export function loudnormMeasureArgs(input: string) {
+export function loudnormMeasureArgs(input: string, range?: { start: number; duration: number }) {
   return [
-    "-hide_banner", "-nostats", "-i", input,
+    "-hide_banner", "-nostats",
+    ...(range ? ["-ss", String(range.start), "-t", String(range.duration)] : []),
+    "-i", input,
     "-af", `loudnorm=I=${TARGET.I}:TP=${TARGET.TP}:LRA=${TARGET.LRA}:print_format=json`,
     "-f", "null", "-",
   ];
@@ -44,8 +46,8 @@ export function loudnormApplyArgs(input: string, m: LoudnormMeasure, durationS: 
   return ["-hide_banner", "-i", input, "-vn", "-af", af, "-ar", "48000", "-ac", "2", "-c:a", "flac", "-y", out];
 }
 
-export async function measureLoudness(input: string) {
-  const { stderr } = await runOk("ffmpeg", loudnormMeasureArgs(input));
+export async function measureLoudness(input: string, range?: { start: number; duration: number }) {
+  const { stderr } = await runOk("ffmpeg", loudnormMeasureArgs(input, range));
   return parseLoudnormJson(stderr);
 }
 

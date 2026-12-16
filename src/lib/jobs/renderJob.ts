@@ -5,11 +5,12 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { runOk } from "@/lib/ffmpeg";
 import { probe, countPackets } from "@/lib/media/probe";
-import { renderArgs, estimateRenderBytes } from "@/lib/media/render";
+import { renderArgs, estimateRenderBytes, writeConcatList, tracklistText } from "@/lib/media/render";
 import { progressParser } from "@/lib/media/progress";
 import { workDir, scratchSpace } from "@/lib/scratch";
-import { deleteObject, downloadToFile, newKey, putFile } from "@/lib/storage";
-import { createAsset, getAsset, getSettings } from "@/lib/records";
+import { deleteObject, downloadToFile, newKey, putBuffer, putFile } from "@/lib/storage";
+import { createAsset, deleteAssets, getAsset, getAssets, getSettings } from "@/lib/records";
+import { inArray } from "drizzle-orm";
 import type { JobHandler } from "./handlers";
 
 /** Refuse a render whose estimate (plus the loop master) exceeds 80% of free scratch space. */
@@ -38,10 +39,20 @@ export const renderJob: JobHandler = async ({ job, update, signal }) => {
     const loopAsset = await getAsset(loop?.assetId);
     if (!loop || !loopAsset || !loop.durationS) throw new Error("the loop master for this render is missing");
 
-    // An earlier attempt may have uploaded before being interrupted.
-    if (render.assetId) {
-      await deleteObject((await getAsset(render.assetId))?.storageKey);
+    // An earlier attempt may have finished uploading before being interrupted.
+    if (render.assetId || render.tracklistAssetId) {
+      await deleteAssets([render.assetId, render.tracklistAssetId]);
+      await db.update(schema.renders).set({ assetId: null, tracklistAssetId: null }).where(eq(schema.renders.id, renderId));
     }
+
+    // Music (in played order) and ambience, all already normalized FLAC.
+    const wanted = [...new Set([...render.trackIds, ...(render.ambienceTrackId ? [render.ambienceTrackId] : [])])];
+    const tracks = wanted.length ? await db.select().from(schema.tracks).where(inArray(schema.tracks.id, wanted)) : [];
+    for (const id of wanted) {
+      const t = tracks.find((x) => x.id === id);
+      if (!t || t.status !== "ready" || !t.normalizedAssetId) throw new Error(`a track in this render is missing or not ready (${id})`);
+    }
+    const trackAssets = await getAssets(tracks.map((t) => t.normalizedAssetId!));
 
     const estimate = estimateRenderBytes(loopAsset.bytes ?? 0, loop.durationS, render.lengthS);
     const disk = await checkDiskFor(estimate, loopAsset.bytes ?? 0);
@@ -54,10 +65,31 @@ export const renderJob: JobHandler = async ({ job, update, signal }) => {
       const loopPath = join(dir, "loop.mp4");
       await downloadToFile(loopAsset.storageKey, loopPath);
 
-      // Phase 3 adds the playlist and ambience. Until then renders are silent.
+      const local = new Map<string, string>();
+      for (const t of tracks) {
+        const path = join(dir, `track-${t.id}.flac`);
+        await downloadToFile(trackAssets.find((a) => a.id === t.normalizedAssetId)!.storageKey, path);
+        local.set(t.id, path);
+      }
+      let playlist: string | undefined;
+      if (render.trackIds.length) {
+        playlist = join(dir, "playlist.txt");
+        await writeConcatList(playlist, render.trackIds.map((id) => local.get(id)!));
+      }
+      const ambience = render.ambienceTrackId ? local.get(render.ambienceTrackId) : undefined;
+
       const out = join(dir, "render.mp4");
       update(2, "rendering");
-      await runOk("ffmpeg", renderArgs({ loop: loopPath, lengthS: render.lengthS, out }), {
+      const args = renderArgs({
+        loop: loopPath,
+        lengthS: render.lengthS,
+        out,
+        playlist,
+        ambience,
+        musicVol: render.musicVol,
+        ambienceVol: render.ambienceVol,
+      });
+      await runOk("ffmpeg", args, {
         signal,
         onStdout: progressParser(render.lengthS, (f) => update(2 + f * 78, "rendering")),
       });
@@ -91,11 +123,24 @@ export const renderJob: JobHandler = async ({ job, update, signal }) => {
         durationS: p.durationS,
         meta: { frames: packets, expectedFrames: expected },
       });
+      let tracklistAssetId: string | null = null;
+      if (playlist || ambience) {
+        const byId = new Map(tracks.map((t) => [t.id, t]));
+        const txt = tracklistText(
+          render.trackIds.map((id) => ({ ...byId.get(id)!, durationS: byId.get(id)!.durationS ?? 0 })),
+          render.lengthS,
+          render.ambienceTrackId ? byId.get(render.ambienceTrackId) : null,
+        );
+        const tkey = newKey("tracklist", "txt");
+        const { bytes: tbytes } = await putBuffer(Buffer.from(txt, "utf8"), tkey);
+        tracklistAssetId = await createAsset({ kind: "tracklist", storageKey: tkey, bytes: tbytes });
+      }
+
       const settings = await getSettings();
       const now = Math.floor(Date.now() / 1000);
       await db
         .update(schema.renders)
-        .set({ status: "done", assetId, bytes, expiresAt: now + settings.retentionDays * 86400 })
+        .set({ status: "done", assetId, tracklistAssetId, bytes, expiresAt: now + settings.retentionDays * 86400 })
         .where(eq(schema.renders.id, renderId));
       return { renderId, bytes, frames: packets, expectedFrames: expected };
     } finally {

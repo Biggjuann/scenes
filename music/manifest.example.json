@@ -1,0 +1,38 @@
+[
+  {
+    "downloadUrl": "https://example.com/files/track.mp3",
+    "kind": "music",
+    "title": "Example title",
+    "composer": "Example composer",
+    "performer": "Example performer",
+    "compositionYear": 1900,
+    "recordingYear": 1920,
+    "rightsBasis": "pd_recording",
+    "sourceUrl": "https://example.com/catalogue/entry",
+    "evidenceNote": "Label and catalogue number, e.g. Victor 12345",
+    "hasVocals": false,
+    "themes": ["Vintage jazz"]
+  },
+  {
+    "downloadUrl": "https://example.com/files/piece.flac",
+    "kind": "music",
+    "title": "Example CC0 recording",
+    "composer": "Example composer",
+    "performer": "Example performer",
+    "compositionYear": 1741,
+    "recordingYear": 2012,
+    "rightsBasis": "cc0_recording",
+    "sourceUrl": "https://example.com/recording",
+    "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "checkedOn": "2026-12-16",
+    "themes": ["Fireside classical", "Sleep"]
+  },
+  {
+    "downloadUrl": "https://example.com/files/fire.wav",
+    "kind": "ambience",
+    "title": "Example fire crackle",
+    "rightsBasis": "own_recording",
+    "sourceUrl": "https://example.com/my-recordings/fire",
+    "evidenceNote": "Recorded at home on a handheld recorder"
+  }
+]

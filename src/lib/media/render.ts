@@ -110,27 +110,37 @@ function hms(s: number) {
   return [h, m, sec].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-/** One line per track: start time, title, composer, performer, recording year, source URL. */
-export function tracklistText(
-  entries: {
-    title: string;
-    composer?: string | null;
-    performer?: string | null;
-    recordingYear?: number | null;
-    sourceUrl?: string | null;
-    durationS: number;
-  }[],
-  lengthS: number,
-) {
+type Credit = {
+  title: string;
+  composer?: string | null;
+  performer?: string | null;
+  recordingYear?: number | null;
+  sourceUrl?: string | null;
+};
+
+function creditFields(e: Credit) {
+  return [e.title, e.composer, e.performer, e.recordingYear ? String(e.recordingYear) : null, e.sourceUrl]
+    .map((f) => (f ?? "").trim())
+    .map((f) => f || "-")
+    .join(" | ");
+}
+
+/**
+ * One line per track: start time as HH:MM:SS, then title, composer,
+ * performer, recording year and source URL. Start times are the running sum
+ * of track durations. Ambience, if any, is credited once at the end.
+ */
+export function tracklistText(entries: (Credit & { durationS: number })[], lengthS: number, ambience?: Credit | null) {
   const lines: string[] = [];
   let t = 0;
   for (const e of entries) {
     if (t >= lengthS) break;
-    const fields = [e.title, e.composer, e.performer, e.recordingYear ? String(e.recordingYear) : null, e.sourceUrl]
-      .map((f) => (f ?? "").trim())
-      .map((f) => f || "-");
-    lines.push(`${hms(t)}  ${fields.join(" | ")}`);
+    lines.push(`${hms(t)}  ${creditFields(e)}`);
     t += e.durationS;
+  }
+  if (ambience) {
+    if (lines.length) lines.push("");
+    lines.push(`Ambience throughout: ${creditFields(ambience)}`);
   }
   return lines.join("\n") + "\n";
 }

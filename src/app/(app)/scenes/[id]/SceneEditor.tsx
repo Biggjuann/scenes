@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, ErrorText, Progress } from "@/components/ui";
 import { LENGTH_CHOICES, fmtBytes, fmtLength, fmtSeconds } from "@/lib/format";
+import type { Theme, Track } from "@/components/types";
+import type { MusicChoice } from "@/lib/db/schema";
 
 type Asset = { id: string; url: string | null; durationS: number | null; width: number | null; height: number | null; fps: number | null; bytes: number | null };
 type Clip = { id: string; position: number; source: "generated" | "upload"; asset: Asset | null };
@@ -22,7 +24,7 @@ type Loop = {
   job: Job | null;
   createdAt: number;
 };
-type SceneState = { scene: { id: string; status: string }; clips: Clip[]; loops: Loop[] };
+type SceneState = { scene: { id: string; status: string; music: MusicChoice | null }; clips: Clip[]; loops: Loop[] };
 
 const TABS = ["Scene", "Loop", "Music", "Render"] as const;
 type Tab = (typeof TABS)[number];
@@ -100,8 +102,8 @@ export function SceneEditor({ id }: { id: string }) {
 
       {tab === "Scene" && <SceneTab id={id} state={state} onDone={async () => (await load(), setTab("Loop"))} />}
       {tab === "Loop" && <LoopTab id={id} state={state} reload={load} onAccepted={() => setTab("Music")} />}
-      {tab === "Music" && <MusicTab onNext={() => setTab("Render")} />}
-      {tab === "Render" && accepted && <RenderTab loop={accepted} />}
+      {tab === "Music" && <MusicTab id={id} saved={state.scene.music} onSaved={load} onNext={() => setTab("Render")} />}
+      {tab === "Render" && accepted && <RenderTab loop={accepted} music={state.scene.music} />}
     </div>
   );
 }
@@ -347,21 +349,268 @@ function LoopReview({ loop, busy, onAccept }: { loop: Loop; busy: boolean; onAcc
 
 /* ── 3. Music ─────────────────────────────────────────────────────────── */
 
-function MusicTab({ onNext }: { onNext: () => void }) {
+function MusicTab({
+  id,
+  saved,
+  onSaved,
+  onNext,
+}: {
+  id: string;
+  saved: MusicChoice | null;
+  onSaved: () => void;
+  onNext: () => void;
+}) {
+  const [themes, setThemes] = useState<Theme[]>([]);
+  const [music, setMusic] = useState<Track[]>([]);
+  const [ambience, setAmbience] = useState<Track[]>([]);
+  const [choice, setChoice] = useState<MusicChoice | null>(saved);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const [t, m, a, st] = await Promise.all([
+        fetch("/api/themes").then((r) => r.json()),
+        fetch("/api/tracks?kind=music&ready=1").then((r) => r.json()),
+        fetch("/api/tracks?kind=ambience&ready=1").then((r) => r.json()),
+        fetch("/api/settings").then((r) => r.json()),
+      ]);
+      setThemes(t.themes);
+      setMusic(m.tracks);
+      setAmbience(a.tracks);
+      setChoice(
+        (c) =>
+          c ?? {
+            mode: (t.themes as Theme[]).some((x) => x.trackCount) ? "theme" : "none",
+            themeId: (t.themes as Theme[]).find((x) => x.trackCount)?.id ?? null,
+            trackIds: [],
+            ambienceTrackId: null,
+            musicVol: st.settings.musicVol,
+            ambienceVol: st.settings.ambienceVol,
+          },
+      );
+      setLoaded(true);
+    })();
+  }, []);
+
+  // Save each change, so the step is kept if you leave and come back.
+  const first = useRef(true);
+  useEffect(() => {
+    if (!choice || !loaded) return;
+    if (first.current && saved) {
+      first.current = false;
+      return;
+    }
+    first.current = false;
+    const t = setTimeout(async () => {
+      await fetch(`/api/scenes/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ music: choice }),
+      });
+      onSaved();
+    }, 400);
+    return () => clearTimeout(t);
+  }, [choice, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!choice || !loaded) return <p className="text-sm text-muted">Loading the music bank…</p>;
+  const set = (patch: Partial<MusicChoice>) => setChoice((c) => ({ ...c!, ...patch }));
+  const inTheme = choice.themeId ? music.filter((t) => t.themeIds.includes(choice.themeId!)) : music;
+  const picked = choice.trackIds ?? [];
+  const valid = musicChoiceProblem(choice) === null;
+
   return (
-    <Card className="space-y-3">
-      <h2 className="font-medium">Music</h2>
-      <p className="text-sm text-muted">
-        The music bank and ambience arrive in Phase 3. Until then, renders have a silent audio track.
-      </p>
-      <Button onClick={onNext}>Next: length and render</Button>
-    </Card>
+    <div className="space-y-4">
+      <Card className="space-y-4">
+        <h2 className="font-medium">Music</h2>
+        {music.length === 0 && (
+          <p className="text-sm text-muted">
+            The music bank has no ready tracks yet. Add some in the <a className="underline" href="/music">Music bank</a>, or
+            render with ambience or silence.
+          </p>
+        )}
+        <div className="grid gap-2 sm:grid-cols-3">
+          {(
+            [
+              ["theme", "Shuffle a theme"],
+              ["tracks", "Choose tracks"],
+              ["none", "No music"],
+            ] as const
+          ).map(([m, label]) => (
+            <button
+              key={m}
+              onClick={() => set({ mode: m })}
+              disabled={m !== "none" && music.length === 0}
+              className={clsx(
+                "min-h-[44px] rounded-md border px-3 text-sm disabled:opacity-40",
+                choice.mode === m ? "border-accent bg-accent/15 text-accent" : "border-border text-muted",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {choice.mode !== "none" && (
+          <div className="flex flex-wrap gap-2">
+            {choice.mode === "tracks" && (
+              <ThemeChip on={!choice.themeId} onClick={() => set({ themeId: null })}>
+                All
+              </ThemeChip>
+            )}
+            {themes.map((t) => (
+              <ThemeChip key={t.id} on={choice.themeId === t.id} onClick={() => set({ themeId: t.id })} disabled={!t.trackCount}>
+                {t.name} <span className="opacity-60">{t.trackCount}</span>
+              </ThemeChip>
+            ))}
+          </div>
+        )}
+
+        {choice.mode === "theme" && choice.themeId && (
+          <p className="text-sm text-muted">
+            {inTheme.length} tracks, shuffled and repeated to fill the length, never the same track twice in a row.
+          </p>
+        )}
+
+        {choice.mode === "tracks" && (
+          <div className="space-y-2">
+            <p className="text-sm text-muted">
+              {picked.length === 1
+                ? "One track, played on repeat."
+                : picked.length
+                  ? `${picked.length} tracks, shuffled.`
+                  : "Pick one track to repeat, or several to shuffle."}
+            </p>
+            {inTheme.map((t) => (
+              <TrackRow
+                key={t.id}
+                track={t}
+                checked={picked.includes(t.id)}
+                onToggle={() =>
+                  set({ trackIds: picked.includes(t.id) ? picked.filter((x) => x !== t.id) : [...picked, t.id] })
+                }
+              />
+            ))}
+          </div>
+        )}
+
+        {choice.mode !== "none" && (
+          <Slider label="Music volume" value={choice.musicVol ?? 1} onChange={(v) => set({ musicVol: v })} />
+        )}
+      </Card>
+
+      <Card className="space-y-3">
+        <h2 className="font-medium">Ambience (optional)</h2>
+        {ambience.length === 0 ? (
+          <p className="text-sm text-muted">No ambience tracks in the bank yet.</p>
+        ) : (
+          <>
+            <select
+              value={choice.ambienceTrackId ?? ""}
+              onChange={(e) => set({ ambienceTrackId: e.target.value || null })}
+              className="w-full rounded-md border border-border bg-bg px-3 py-2"
+            >
+              <option value="">None</option>
+              {ambience.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+            {choice.ambienceTrackId && (
+              <>
+                <audio
+                  src={ambience.find((t) => t.id === choice.ambienceTrackId)?.auditionUrl ?? undefined}
+                  controls
+                  preload="none"
+                  className="h-10 w-full"
+                />
+                <Slider label="Ambience volume" value={choice.ambienceVol ?? 0.35} onChange={(v) => set({ ambienceVol: v })} />
+              </>
+            )}
+          </>
+        )}
+      </Card>
+
+      {!valid && <ErrorText>{musicChoiceProblem(choice)}</ErrorText>}
+      <Button onClick={onNext} disabled={!valid}>
+        Next: length and render
+      </Button>
+    </div>
+  );
+}
+
+function musicChoiceProblem(c: MusicChoice | null): string | null {
+  if (!c) return null;
+  if (c.mode === "theme" && !c.themeId) return "Pick a theme to shuffle.";
+  if (c.mode === "tracks" && !c.trackIds?.length) return "Pick at least one track.";
+  return null;
+}
+
+function ThemeChip({
+  on,
+  onClick,
+  disabled,
+  children,
+}: {
+  on: boolean;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={clsx(
+        "min-h-[36px] rounded-full border px-3 text-sm disabled:opacity-40",
+        on ? "border-accent bg-accent/15 text-accent" : "border-border text-muted",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function TrackRow({ track, checked, onToggle }: { track: Track; checked: boolean; onToggle: () => void }) {
+  return (
+    <div className={clsx("space-y-2 rounded-md border p-3", checked ? "border-accent/60" : "border-border")}>
+      <label className="flex cursor-pointer items-start gap-3">
+        <input type="checkbox" className="mt-1 accent-amber-500" checked={checked} onChange={onToggle} />
+        <span className="min-w-0">
+          <span className="block text-sm">{track.title}</span>
+          <span className="block text-xs text-muted">
+            {[track.composer, track.performer].filter(Boolean).join(" · ")}
+            {track.durationS ? ` · ${Math.floor(track.durationS / 60)}:${String(Math.round(track.durationS % 60)).padStart(2, "0")}` : ""}
+          </span>
+        </span>
+      </label>
+      {track.auditionUrl && <audio src={track.auditionUrl} controls preload="none" className="h-9 w-full" />}
+    </div>
+  );
+}
+
+function Slider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-sm text-muted">
+        {label}: <span className="text-text">{Math.round(value * 100)}%</span>
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={1.5}
+        step={0.05}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full accent-amber-500"
+      />
+    </label>
   );
 }
 
 /* ── 4. Render ────────────────────────────────────────────────────────── */
 
-function RenderTab({ loop }: { loop: Loop }) {
+function RenderTab({ loop, music }: { loop: Loop; music: MusicChoice | null }) {
   const router = useRouter();
   const [lengthS, setLengthS] = useState(3600);
   const [estimate, setEstimate] = useState<{ estimatedBytes: number; allowed: boolean; message: string | null } | null>(null);
@@ -390,7 +639,15 @@ function RenderTab({ loop }: { loop: Loop }) {
     const r = await fetch("/api/renders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ loopId: loop.id, lengthS }),
+      body: JSON.stringify({
+        loopId: loop.id,
+        lengthS,
+        ...(music?.mode === "theme" && music.themeId ? { themeId: music.themeId } : {}),
+        ...(music?.mode === "tracks" && music.trackIds?.length ? { trackIds: music.trackIds } : {}),
+        ambienceTrackId: music?.ambienceTrackId ?? null,
+        musicVol: music?.musicVol,
+        ambienceVol: music?.ambienceVol,
+      }),
     });
     const j = await r.json();
     if (!r.ok) {
@@ -420,8 +677,9 @@ function RenderTab({ loop }: { loop: Loop }) {
       <p className="text-sm">
         Estimated file size:{" "}
         <span className="font-semibold">{estimate ? fmtBytes(estimate.estimatedBytes) : "…"}</span>
-        <span className="text-muted"> · H.264 1080p with AAC audio · silent until Phase 3</span>
+        <span className="text-muted"> · H.264 1080p with AAC audio</span>
       </p>
+      <p className="text-sm text-muted">Audio: {describeMusic(music)}</p>
       {estimate && !estimate.allowed && <ErrorText>{estimate.message}</ErrorText>}
       <Button onClick={start} disabled={busy || !estimate || !estimate.allowed}>
         Start render
@@ -429,4 +687,14 @@ function RenderTab({ loop }: { loop: Loop }) {
       <ErrorText>{error}</ErrorText>
     </Card>
   );
+}
+
+function describeMusic(m: MusicChoice | null) {
+  const parts: string[] = [];
+  if (!m || m.mode === "none") parts.push("no music");
+  else if (m.mode === "theme") parts.push("a shuffled theme");
+  else parts.push(m.trackIds?.length === 1 ? "one track on repeat" : `${m.trackIds?.length ?? 0} shuffled tracks`);
+  if (m?.ambienceTrackId) parts.push("with ambience");
+  const s = parts.join(" ");
+  return s === "no music" ? "silence (choose music in step 3)" : s;
 }

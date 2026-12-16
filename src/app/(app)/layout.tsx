@@ -4,10 +4,11 @@ import { RenderBanner } from "@/components/RenderBanner";
 
 export const dynamic = "force-dynamic";
 
-// Loops, Music bank and Settings arrive in later phases.
+// Loops and Settings arrive in later phases.
 const NAV = [
   { href: "/", label: "Home" },
   { href: "/new", label: "New video" },
+  { href: "/music", label: "Music bank" },
 ];
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {

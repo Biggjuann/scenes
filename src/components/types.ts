@@ -1,0 +1,23 @@
+export type Theme = { id: string; name: string; trackCount?: number };
+export type Track = {
+  id: string;
+  kind: "music" | "ambience";
+  title: string;
+  composer: string | null;
+  performer: string | null;
+  compositionYear: number | null;
+  recordingYear: number | null;
+  compositionCc0: boolean;
+  rightsBasis: "pd_recording" | "cc0_recording" | "own_recording";
+  sourceUrl: string;
+  licenceUrl: string | null;
+  evidenceNote: string | null;
+  checkedOn: string | null;
+  hasVocals: boolean;
+  durationS: number | null;
+  loudnessLufs: number | null;
+  status: "awaiting_file" | "ingesting" | "ready" | "error";
+  error: string | null;
+  themeIds: string[];
+  auditionUrl: string | null;
+};

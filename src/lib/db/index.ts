@@ -1,6 +1,7 @@
 import "server-only";
 import { Pool } from "pg";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { nanoid } from "nanoid";
 import * as schema from "./schema";
 
 // Connection setup is fully lazy: routes get imported during `next build`,
@@ -167,6 +168,12 @@ const DDL = `
   );
   -- Columns added after Phase 1 was deployed. Keep these idempotent.
   ALTER TABLE loops ADD COLUMN IF NOT EXISTS job_id TEXT;
+  ALTER TABLE tracks ADD COLUMN IF NOT EXISTS composition_cc0 BOOLEAN NOT NULL DEFAULT false;
+  ALTER TABLE tracks ADD COLUMN IF NOT EXISTS error TEXT;
+  ALTER TABLE tracks ADD COLUMN IF NOT EXISTS job_id TEXT;
+  ALTER TABLE tracks ALTER COLUMN status SET DEFAULT 'awaiting_file';
+  ALTER TABLE scenes ADD COLUMN IF NOT EXISTS music JSONB;
+  ALTER TABLE settings ADD COLUMN IF NOT EXISTS themes_seeded BOOLEAN NOT NULL DEFAULT false;
 
   CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
   CREATE INDEX IF NOT EXISTS idx_clips_scene ON clips(scene_id, position);
@@ -185,6 +192,18 @@ async function ensureSchema() {
      ON CONFLICT (id) DO NOTHING`,
     [Number(process.env.RETENTION_DAYS ?? 14), process.env.LOOP_MAXRATE ?? "6M"],
   );
+  // The suggested starting themes, once per database.
+  const { rows } = await pool.query("SELECT themes_seeded FROM settings WHERE id = 1");
+  if (!rows[0]?.themes_seeded) {
+    const names = ["Fireside classical", "Vintage jazz", "Christmas", "Rainy day piano", "Sleep"];
+    for (const name of names) {
+      await pool.query("INSERT INTO themes (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", [
+        nanoid(12),
+        name,
+      ]);
+    }
+    await pool.query("UPDATE settings SET themes_seeded = true WHERE id = 1");
+  }
 }
 
 export async function ready() {

@@ -27,6 +27,15 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 export const RIGHTS_BASES = ["pd_recording", "cc0_recording", "own_recording"] as const;
 export type RightsBasis = (typeof RIGHTS_BASES)[number];
 
+export type MusicChoice = {
+  mode: "theme" | "tracks" | "none";
+  themeId?: string | null;
+  trackIds?: string[];
+  ambienceTrackId?: string | null;
+  musicVol?: number;
+  ambienceVol?: number;
+};
+
 export const presets = pgTable("presets", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -46,6 +55,8 @@ export const scenes = pgTable("scenes", {
   motionPrompt: text("motion_prompt").notNull().default(""),
   stillAssetId: text("still_asset_id"),
   candidateAssetIds: jsonb("candidate_asset_ids").$type<string[]>().notNull().default([]),
+  /** The Music step's choices, saved as they change. */
+  music: jsonb("music").$type<MusicChoice>(),
   status: text("status").notNull().default("draft"),
   createdAt: now(),
 });
@@ -109,12 +120,16 @@ export const tracks = pgTable("tracks", {
   licenceUrl: text("licence_url"),
   evidenceNote: text("evidence_note"),
   checkedOn: text("checked_on"),
+  compositionCc0: boolean("composition_cc0").notNull().default(false),
   hasVocals: boolean("has_vocals").notNull().default(false),
   durationS: real("duration_s"),
   loudnessLufs: real("loudness_lufs"),
   originalAssetId: text("original_asset_id"),
   normalizedAssetId: text("normalized_asset_id"),
-  status: text("status").notNull().default("ingesting"),
+  /** awaiting_file, ingesting, ready or error */
+  status: text("status").notNull().default("awaiting_file"),
+  error: text("error"),
+  jobId: text("job_id"),
   createdAt: now(),
 });
 
@@ -168,8 +183,10 @@ export const settings = pgTable("settings", {
   loopMaxrate: text("loop_maxrate").notNull(),
   musicVol: real("music_vol").notNull(),
   ambienceVol: real("ambience_vol").notNull(),
+  themesSeeded: boolean("themes_seeded").notNull().default(false),
 });
 
 export type Job = typeof jobs.$inferSelect;
 export type Asset = typeof assets.$inferSelect;
 export type Settings = typeof settings.$inferSelect;
+export type Track = typeof tracks.$inferSelect;
